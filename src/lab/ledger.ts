@@ -1,6 +1,6 @@
 import {check,type Source} from "../tape/lines.js";
 import {compare} from "../tape/fields.js";
-import {type Header,type Transaction} from "../tape/transactions.js";
+import {type Header,type Point,type Transaction} from "../tape/transactions.js";
 import {type Registry} from "./registry.js";
 import {calibrate,spread,type Note,type Corrected} from "./calibration.js";
 import {integrate,type PhaseResult} from "./energy.js";
@@ -10,6 +10,7 @@ export interface Result {
   state:"eligible"|"over_limit"|"needs_review"|"void";
   end:Source;
   lines:Source[];
+  points:Point[];
   phases:PhaseResult[];
   notes:Note[];
   mwms:number|null;
@@ -20,27 +21,23 @@ export interface Result {
   specimenLabel:string;
 }
 
-export interface Receipt {
-  run:string;
-  bench:string;
-  seq:number;
-  status:"accepted"|"duplicate"|"void";
-  from:number;
-  to:number;
-  source:Source;
-  original:Source;
+export interface Evaluation {
+  state:Result["state"];
+  phases:PhaseResult[];
+  notes:Note[];
+  mwms:number|null;
+  rawPoints:number;
+  acceptedPoints:number;
+  bounds:ReturnType<typeof spread>;
 }
 
-function build(packet:Transaction,registry:Registry):Result{
-  const {header,points,comments,end}=packet;
+/**
+ * 用与正式受理完全相同的校准、隔窗和区间规则复算一组读数。
+ * 补点复算把原试验读数与经核准的补点合并后调用本函数，不改动原 Result。
+ */
+export function evaluatePoints(header:Header,points:Point[],registry:Registry):Evaluation{
   const assignment=registry.authenticate(header);
-  const base={header,end,lines:[header.source,...points.map(p=>p.source),...comments.map(c=>c.source),end]
-    .sort((a,b)=>a.from-b.from),rawPoints:points.length, family:assignment.sample.family,
-    specimenLabel:assignment.sample.label};
-  if(packet.state==="void"){
-    return {...base,state:"void",phases:[],notes:[],mwms:null,acceptedPoints:0,bounds:null};
-  }
-  const {values,notes:calibrationNotes}=calibrate(packet,assignment);
+  const {values,notes:calibrationNotes}=calibrate({header,points},assignment);
   const blocked=new Set(calibrationNotes.map(note=>note.tick));
   // Keep invalid observations as boundaries. A measurement on either side is
   // insufficient to infer the power during an excluded stretch.
@@ -58,7 +55,30 @@ function build(packet:Transaction,registry:Registry):Result{
   const notes=[...calibrationNotes,...accounted.notes];
   const state=notes.some(note=>note.code!=="total_limit"&&note.code!=="phase_limit")?
     "needs_review":notes.length?"over_limit":"eligible";
-  return {...base,state,phases,notes,mwms:energy,acceptedPoints:values.length,bounds:spread(values)};
+  return {state,phases,notes,mwms:energy,rawPoints:points.length,acceptedPoints:values.length,bounds:spread(values)};
+}
+
+export interface Receipt {
+  run:string;
+  bench:string;
+  seq:number;
+  status:"accepted"|"duplicate"|"void";
+  from:number;
+  to:number;
+  source:Source;
+  original:Source;
+}
+
+function build(packet:Transaction,registry:Registry):Result{
+  const {header,points,comments,end}=packet;
+  const assignment=registry.authenticate(header);
+  const base={header,end,lines:[header.source,...points.map(p=>p.source),...comments.map(c=>c.source),end]
+    .sort((a,b)=>a.from-b.from),points,rawPoints:points.length, family:assignment.sample.family,
+    specimenLabel:assignment.sample.label};
+  if(packet.state==="void"){
+    return {...base,state:"void",phases:[],notes:[],mwms:null,acceptedPoints:0,bounds:null};
+  }
+  return {...base,...evaluatePoints(header,points,registry)};
 }
 
 export class Ledger {

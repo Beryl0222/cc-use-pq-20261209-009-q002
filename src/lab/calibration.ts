@@ -1,5 +1,5 @@
 import {type Source} from "../tape/lines.js";
-import {type Point,type Transaction} from "../tape/transactions.js";
+import {type Point} from "../tape/transactions.js";
 import {type Assignment} from "./registry.js";
 
 export interface Corrected {
@@ -28,7 +28,12 @@ function measure(issue:string,point:Point,message:string):Note{
   return {code:issue,at:point.source.from,tick:point.tick,message};
 }
 
-export function calibrate(tape:Transaction, assignment:Assignment){
+export interface CalibrationInput {
+  header: Pick<{started:number},"started">;
+  points: Point[];
+}
+
+export function calibrate(tape:CalibrationInput, assignment:Assignment){
   const values:Corrected[]=[];
   const notes:Note[]=[];
   const {device}=assignment;

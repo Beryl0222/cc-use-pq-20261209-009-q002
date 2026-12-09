@@ -1,4 +1,5 @@
 import {Problem,maxFile,check} from "./tape/lines.js";
+import {dirname,resolve} from "node:path";
 import {decimal,key,label,object} from "./tape/fields.js";
 import {ingest,loadJson,readRegistry} from "./office/intake.js";
 import {evidence,saveNew} from "./office/evidence.js";
@@ -14,6 +15,7 @@ import {daily,repeatability} from "./office/statistics.js";
 import {convert} from "./tape/import.js";
 import {render} from "./office/print.js";
 import {rosterReview} from "./office/inventory.js";
+import {supplement,verifySupplement} from "./office/supplement.js";
 
 const options=["--registry","--input","--chunk"];
 const findings=["--family","--protocol","--label"];
@@ -35,7 +37,11 @@ const commands:Record<string,string[]>={
   changes:["--other"],
   preview:findings,
   publish:[...findings,"--output"],
-  verify:["--report"]
+  verify:["--report"],
+  supplement:["--request","--output","--cache","--other"],
+  "supplement-verify":["--request","--case"],
+  backfill:["--request","--output","--cache","--other"],
+  "backfill-verify":["--request","--case"]
 };
 
 const help=[
@@ -68,7 +74,9 @@ const help=[
   "changes --other 来件.log 对照两次完整试验来件",
   "preview --label 名称 [--family 类别] [--protocol 协议]",
   "publish --label 名称 --output 报告.json 签发报告",
-  "verify --report 报告.json 使用原登记和来件复算"
+  "verify --report 报告.json 使用原登记和来件复算",
+  "supplement --request 补点申请.json [--cache 缓存片段.log] [--other 对照文件.log] [--output 补点单据.json] 办理指向原试验的补点并复算",
+  "supplement-verify --request 补点申请.json --case 补点单据.json 复算补点单据（backfill/backfill-verify 为同义命令）"
 ].join("\n");
 
 class Args {
@@ -103,6 +111,10 @@ class Args {
   optionalId(field:string){
     const value=this.fields.get(field);
     return value?key(value):undefined;
+  }
+
+  option(field:string){
+    return this.fields.get(field);
   }
 
   chosen(){
@@ -178,6 +190,26 @@ async function execute(command:string,raw:string[]){
     }
     case "verify":
       return verify(input,await loadJson(args.value("--report"),8*1024*1024));
+    case "supplement":
+    case "backfill":{
+      const requestPath=args.value("--request");
+      const request=await loadJson(requestPath,128_000);
+      const extraFiles=[args.option("--cache"),args.option("--other")]
+        .filter((value):value is string=>Boolean(value));
+      const doc=await supplement(input,request,{baseDir:dirname(resolve(requestPath)),extraFiles});
+      const output=args.option("--output");
+      if(output) await saveNew(output,JSON.stringify(doc,null,2)+"\n");
+      return doc;
+    }
+    case "supplement-verify":
+    case "backfill-verify":{
+      const requestPath=args.value("--request");
+      const request=await loadJson(requestPath,128_000);
+      const saved=await loadJson(args.value("--case"),8*1024*1024);
+      const extraFiles=[args.option("--cache"),args.option("--other")]
+        .filter((value):value is string=>Boolean(value));
+      return verifySupplement(input,saved,request,{baseDir:dirname(resolve(requestPath)),extraFiles});
+    }
     default:
       throw new Problem("command",0,"无法选择命令");
   }
